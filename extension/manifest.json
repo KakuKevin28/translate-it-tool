@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "翻译并复制为项目名",
+  "version": "1.0.0",
+  "description": "选中中文 → 右键 → 转成 kebab-case 英文项目名并复制到剪贴板",
+  "permissions": ["contextMenus", "scripting", "activeTab", "storage"],
+  "host_permissions": [
+    "https://translate.googleapis.com/*",
+    "https://api.mymemory.translated.net/*"
+  ],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": {},
+  "icons": { "128": "icon128.png" }
+}
