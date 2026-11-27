@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- 效果图：用真实 popup.js + popup.html 的样式跑一遍成功状态，假 chrome.storage 注入示例数据 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>popup 效果图</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #16181d;
+        --card: #1e2128;
+        --line: #2c3038;
+        --text: #e6e8ee;
+        --dim: #8b909d;
+        --ok: #4ade80;
+        --err: #f87171;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        width: 300px;
+        padding: 12px;
+        background: var(--bg);
+        color: var(--text);
+        font: 13px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      h1 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--dim); }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px;
+        margin-bottom: 10px;
+      }
+      .name {
+        font: 600 15px/1.4 "Consolas", "Cascadia Mono", monospace;
+        word-break: break-all;
+        color: var(--ok);
+      }
+      .err { color: var(--err); word-break: break-word; }
+      .meta { margin-top: 6px; color: var(--dim); font-size: 12px; }
+      .meta b { color: var(--text); font-weight: 500; }
+      button {
+        margin-top: 8px;
+        width: 100%;
+        padding: 6px 10px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: #262a33;
+        color: var(--text);
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover { background: #2f3440; }
+      ul { margin: 0; padding: 0; list-style: none; }
+      li {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 4px 0;
+        border-top: 1px solid var(--line);
+        font-size: 12px;
+      }
+      li:first-child { border-top: 0; }
+      li span:first-child { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      li span:last-child { font-family: "Consolas", monospace; }
+      .empty { color: var(--dim); font-size: 12px; }
+      .hint { color: var(--dim); font-size: 11px; line-height: 1.5; }
+    </style>
+  </head>
+  <body>
+    <h1>翻译并复制为项目名</h1>
+    <div id="last"></div>
+    <div class="card">
+      <div style="color: var(--dim); font-size: 12px; margin-bottom: 4px">最近结果</div>
+      <ul id="history"><li class="empty">还没有记录</li></ul>
+    </div>
+    <p class="hint">选中中文 → 右键 → 「翻译并复制为项目名」，结果会直接进剪贴板。</p>
+
+    <script>
+      const at = Date.now();
+      const seed = {
+        lastResult: { ok: true, source: "用户登录页面", name: "user-login-page", at },
+        history: [
+          { source: "数据备份脚本.tar.gz", name: "data-backup-script.tar.gz", at },
+          { source: "微信小程序登录接口", name: "wechat-mini-program-login-api", at },
+          { source: "订单列表分页组件", name: "order-list-pagination", at },
+        ],
+      };
+      window.chrome = { storage: { local: { get: async () => seed } } };
+    </script>
+    <script src="../extension/popup.js"></script>
+  </body>
+</html>

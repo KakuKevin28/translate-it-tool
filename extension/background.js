@@ -1,8 +1,14 @@
 // 选中文字 → 右键「翻译并复制为项目名」→ kebab-case 英文进剪贴板。
+//
+// 复制是这里最容易出错的一步：翻译是异步的，等结果回来时「用户手势」已经过期，
+// 页面里的 navigator.clipboard.writeText / execCommand('copy') 都会被拒。
+// 所以主力走 offscreen 文档（reasons:["CLIPBOARD"] 允许无手势写剪贴板），
+// 页面内注入只当兜底；两条都失败时把原因写进 lastResult，由工具栏弹层显示。
 
 import { normalize } from "./naming.mjs";
 
 const MENU_ID = "translate-it-name";
+const OFFSCREEN_PATH = "offscreen.html";
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
@@ -17,47 +23,97 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== MENU_ID) return;
   const text = (info.selectionText || "").trim();
-  if (!text) return;
+  if (!text) {
+    await saveResult({ ok: false, source: "", error: "没有选中文字" });
+    flash("err");
+    return;
+  }
   try {
     const english = await translate(text);
-    if (!english) throw new Error("empty translation");
+    if (!english) throw new Error("翻译结果为空");
     const name = normalize(english);
-    await copyInTab(tab.id, name);
+    const copied = await copyText(tab?.id, name);
+    if (!copied.ok) throw new Error("写剪贴板失败（" + copied.detail + "）");
     await saveHistory(text, name);
+    await saveResult({ ok: true, source: text, name });
     flash("ok");
   } catch (err) {
+    const message = String(err?.message || err);
     console.error("TranslateIt failed:", err);
+    await saveResult({ ok: false, source: text, error: message });
     flash("err");
   }
 });
 
+async function copyText(tabId, text) {
+  const offscreen = await copyViaOffscreen(text);
+  if (offscreen.ok) return { ok: true, detail: "offscreen" };
+  if (await copyInTab(tabId, text)) return { ok: true, detail: "页面注入" };
+  return { ok: false, detail: "offscreen " + offscreen.detail + "；页面注入也被拒" };
+}
+
+async function copyViaOffscreen(text) {
+  try {
+    const opened = typeof chrome.offscreen?.hasDocument === "function" && (await chrome.offscreen.hasDocument());
+    if (!opened) {
+      await chrome.offscreen.createDocument({
+        url: OFFSCREEN_PATH,
+        reasons: ["CLIPBOARD"],
+        justification: "把翻译好的项目名写进系统剪贴板"
+      });
+    }
+    const res = await chrome.runtime.sendMessage({ type: "copy", text });
+    if (res?.ok === true) return { ok: true };
+    // offscreen.js 会把失败现场一起回传，原样带到弹层里，用户不用开开发者工具
+    const errors = Array.isArray(res?.errors) ? res.errors.join("；") : "没有收到 offscreen 的回应";
+    const env = res?.env ? "（focus=" + res.env.focus + ", visibility=" + res.env.visibility + "）" : "";
+    return { ok: false, detail: errors + env };
+  } catch (err) {
+    console.warn("offscreen copy failed:", err);
+    return { ok: false, detail: String(err?.message || err) };
+  }
+}
+
 async function copyInTab(tabId, text) {
-  await chrome.scripting.executeScript({
-    target: { tabId },
-    func: async (value) => {
-      try {
-        await navigator.clipboard.writeText(value);
-        return true;
-      } catch (e) {
+  if (typeof tabId !== "number") return false;
+  try {
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (value) => {
         const area = document.createElement("textarea");
         area.value = value;
-        area.style.position = "fixed";
-        area.style.opacity = "0";
-        document.body.appendChild(area);
-        area.select();
-        const ok = document.execCommand("copy");
+        area.setAttribute("readonly", "");
+        area.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0";
+        (document.body || document.documentElement).appendChild(area);
+        let ok = false;
+        try {
+          area.focus();
+          area.select();
+          area.setSelectionRange(0, value.length);
+          ok = document.execCommand("copy");
+        } catch (e) {
+          ok = false;
+        }
         area.remove();
         return ok;
-      }
-    },
-    args: [text]
-  });
+      },
+      args: [text]
+    });
+    return res?.result === true;
+  } catch (err) {
+    console.warn("in-tab copy failed:", err);
+    return false;
+  }
 }
 
 function flash(kind) {
   chrome.action.setBadgeBackgroundColor({ color: kind === "ok" ? "#4ade80" : "#f87171" });
   chrome.action.setBadgeText({ text: kind === "ok" ? "OK" : "!" });
   setTimeout(() => chrome.action.setBadgeText({ text: "" }), 1500);
+}
+
+async function saveResult(result) {
+  await chrome.storage.local.set({ lastResult: { ...result, at: Date.now() } });
 }
 
 async function saveHistory(source, name) {

@@ -1,3 +1,7 @@
 __pycache__/
 *.pyc
 .dsh-tool-vision/
+
+# 本地打包扩展生成的产物，不入库
+extension.crx
+extension.pem

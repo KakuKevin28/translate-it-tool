@@ -86,7 +86,9 @@ function cdp(wsUrl) {
   const chrome = spawn(
     CHROME,
     [
-      "--headless=new",
+      // TI_HEADED=1 时开有头窗口：offscreen 文档的剪贴板资格在 headless 下更严格，
+      // 需要偶尔用真实窗口复核一次
+      ...(process.env.TI_HEADED === "1" ? ["--window-position=0,0", "--window-size=1000,700"] : ["--headless=new"]),
       "--disable-gpu",
       "--no-first-run",
       "--no-default-browser-check",
@@ -105,6 +107,7 @@ function cdp(wsUrl) {
     if (!ok) failed++;
     console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  → " + detail : ""}`);
   };
+  const skip = (name, why) => console.log(`SKIP  ${name}  → ${why}`);
 
   try {
     const version = await waitForDebugger();
@@ -169,6 +172,52 @@ function cdp(wsUrl) {
     );
     const dupMsg = dup.result?.value || "";
     check("菜单确实已创建（重复 id 被拒）", /duplicate/i.test(dupMsg), dupMsg);
+
+    // 1.1.0 的剪贴板修复必须真机验证：剪贴板写入靠 offscreen 文档完成，
+    // 所以这里真的建一个 offscreen 文档、让它复写一段唯一文本，再回头读系统剪贴板。
+    const manifest = JSON.parse(fs.readFileSync(path.join(EXT, "manifest.json"), "utf8"));
+    check("manifest 有 offscreen 权限", (manifest.permissions || []).includes("offscreen"), (manifest.permissions || []).join(","));
+    // clipboardWrite 缺了这一步，offscreen 里的 execCommand('copy') 会静默返回 false
+    check("manifest 有 clipboardWrite 权限", (manifest.permissions || []).includes("clipboardWrite"), (manifest.permissions || []).join(","));
+
+    const marker = "ti-live-" + Date.now();
+    const copied = await evalExpr(
+      `(async () => {
+         try {
+           const has = await chrome.offscreen.hasDocument();
+           if (!has) {
+             await chrome.offscreen.createDocument({
+               url: "offscreen.html",
+               reasons: ["CLIPBOARD"],
+               justification: "活体验证"
+             });
+           }
+           const res = await chrome.runtime.sendMessage({ type: "copy", text: ${JSON.stringify(marker)} });
+           return JSON.stringify({ ok: res && res.ok, res: res });
+         } catch (err) {
+           return JSON.stringify({ ok: false, error: String(err && err.message || err) });
+         }
+       })()`
+    );
+    const copyState = JSON.parse(copied.result?.value || "{}");
+    check("offscreen 文档能写剪贴板", copyState.ok === true, JSON.stringify(copyState));
+
+    if (copyState.ok === true) {
+      const { execFileSync } = require("node:child_process");
+      // headless Chrome 用的是假剪贴板，execCommand 会返回 true 但系统剪贴板不变，
+      // 所以系统级闭环只在有头模式（TI_HEADED=1）里断言
+      if (process.env.TI_HEADED === "1") {
+        let got = "";
+        try {
+          got = execFileSync("powershell", ["-NoProfile", "-Command", "Get-Clipboard -Raw"], { encoding: "utf8" }).trim();
+        } catch (err) {
+          got = "读取失败: " + err.message;
+        }
+        check("系统剪贴板里就是那段文本", got === marker, got.slice(0, 60));
+      } else {
+        skip("系统剪贴板里就是那段文本", "headless 用假剪贴板，加 TI_HEADED=1 才能验系统剪贴板");
+      }
+    }
 
     conn.close();
   } catch (err) {

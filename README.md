@@ -41,7 +41,11 @@ python install.py --uninstall
 3. 点「加载已解压的扩展程序」，选本项目的 `extension` 目录
 4. 任意网页选中中文 → 右键 →「翻译并复制为项目名」
 
-图标角标 `OK` 表示已复制，`!` 表示失败（看扩展的 service worker 控制台）。最近 20 条翻译记录存在 `chrome.storage.local` 的 `history` 里。
+图标角标 `OK` 表示已复制，`!` 表示失败。失败原因不用开控制台：**点工具栏上的扩展图标**，弹层里会写清楚上一次的结果（成功显示项目名，失败显示红色原因），下面还列着最近 8 条，点一下即可再复制。最近 20 条记录存在 `chrome.storage.local` 的 `history` 里。
+
+改了 `extension/` 里的文件，必须回 `chrome://extensions` 点该扩展卡片上的刷新按钮，新代码才生效。
+
+> 为什么需要 `offscreen` + `clipboardWrite` 两个权限：右键菜单点下去时浏览器只认「用户手势」，而翻译要等网络返回，等结果回来手势已经过期，直接在页面里写剪贴板会被静默拒绝。所以扩展另开一个隐藏的 offscreen 文档来写剪贴板——这条路径要求 `offscreen` 权限（建文档）和 `clipboardWrite` 权限（无手势也能复制）。少了 `clipboardWrite`，`execCommand("copy")` 会返回 false 且不报错，表现就是「点了没反应」。
 
 > 注意：品牌版 Google Chrome 137+ 会忽略命令行 `--load-extension`（日志原文 `--load-extension is not allowed in Google Chrome, ignoring.`），所以自动化测试里用开源 Chromium 跑，手动加载不受影响。
 
@@ -71,17 +75,23 @@ python run_translate.py --text "用户登录" --no-ui        # 只打印，不�
 ```
 python -m unittest discover -s tests        # 22 条：命名规范化规则
 node tests/extension-naming.test.cjs        # 7 条：JS 版规范化与 Python 对齐
-node tests/background-harness.cjs           # 7 条：假 chrome API 跑通菜单→翻译→注入链路
-node tests/chrome-live.cjs                  # 7 条：真实 Chromium 加载扩展并连 service worker
+node tests/background-harness.cjs           # 13 条：假 chrome API 跑通菜单→翻译→写剪贴板链路
+node tests/chrome-live.cjs                  # 10 条：真实 Chromium 加载扩展、连 service worker、真写剪贴板
 ```
 
-`chrome-live.cjs` 默认用 Playwright 自带的 Chromium；要用别的内核设 `CHROME_PATH` 环境变量。
+`chrome-live.cjs` 默认用 Playwright 自带的 Chromium；要用别的内核设 `CHROME_PATH` 环境变量。headless 模式用的是假剪贴板（`execCommand` 返回 true 但系统剪贴板不变），所以「系统剪贴板里真有这段文本」这条断言只在有头模式跑：
+
+```
+$env:TI_HEADED="1"; node tests\chrome-live.cjs
+```
+
+实测结果：headless 10 条通过 + 1 条 SKIP，有头 11 条全部通过。
 
 ## 目录
 
 ```
 translate_it/        naming 规范化、translate 翻译+缓存、clipboard、ui、paths、__main__
-extension/           MV3 扩展：manifest.json、background.js、naming.mjs、icon128.png
+extension/           MV3 扩展：manifest.json、background.js、naming.mjs、offscreen.html/js（写剪贴板）、popup.html/js（结果与历史）、icon128.png
 tests/               上面四套测试
 design-preview/      界面截图（ui-actual.png）与资源管理器右键截图（ctx-menu-file.png）
 hotkey.py            Ctrl+Alt+T 全局热键
